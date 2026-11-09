@@ -19,3 +19,5 @@ base_human.blend
 base_human1.blend
 base_human1.blend1
 body_reconstruction_stage1.blend
+storage/mongodb_data/
+storage/*.log

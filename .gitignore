@@ -35,3 +35,6 @@ __pycache__/
 *.blend1
 !assets/base_human/base_human.blend
 
+# Local MongoDB database and logs
+storage/mongodb_data/
+storage/*.log
