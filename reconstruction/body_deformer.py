@@ -56,20 +56,44 @@ class BodyDeformer:
 
     def apply_all(self) -> None:
         """Apply all deformations in anatomically correct sequence."""
-        # 1. Shape keys (gender/macro features) baked into geometry
         self._apply_and_bake_shape_keys()
 
-        # 2. Height scaling (grounds mesh at Z=0)
         self._apply_height()
+        self._log_shoulder_breadth("AFTER_HEIGHT")
 
-        # 3. Shoulder breadth
         self._apply_shoulder_breadth()
+        self._log_shoulder_breadth("AFTER_SHOULDER")
 
-        # 4. Torso regional adjustments
         self._apply_torso_regions()
+        self._log_shoulder_breadth("AFTER_TORSO")
 
         self.obj.data.update()
         logger.info("All deformations successfully applied.")
+
+    def _log_shoulder_breadth(self, stage: str) -> None:
+        """Log shoulder breadth using the same band as the measurement calculator."""
+        shoulder_z = self.plan.landmark_heights.shoulder
+        verts = self.obj.data.vertices
+
+        band = [
+            v.co for v in verts
+            if abs(v.co.z - shoulder_z) <= 0.03
+        ]
+
+        left_xs = [v.x for v in band if v.x > 0]
+        right_xs = [v.x for v in band if v.x < 0]
+
+        if left_xs and right_xs:
+            breadth_cm = (max(left_xs) - min(right_xs)) * 100
+            logger.info(
+                f"SHOULDER_DIAGNOSTIC [{stage}]: "
+                f"{breadth_cm:.2f} cm"
+            )
+        else:
+            logger.warning(
+                f"SHOULDER_DIAGNOSTIC [{stage}]: "
+                "Could not measure both sides"
+            )
 
     # -----------------------------------------------------------------------
     # Step 1: Shape keys
@@ -221,6 +245,20 @@ class BodyDeformer:
             if abs(scale_x - 1.0) < 0.005 and abs(scale_y - 1.0) < 0.005:
                 continue
 
+            if reg_name == "neck":
+                shoulder_z = self.plan.landmark_heights.shoulder
+                shoulder_weight = gaussian_weight(shoulder_z, z_m, sigma)
+
+                logger.info(
+                    "NECK_DIAGNOSTIC: "
+                    f"neck_z={z_m:.4f}m, "
+                    f"shoulder_z={shoulder_z:.4f}m, "
+                    f"sigma={sigma:.4f}m, "
+                    f"gaussian_weight_at_shoulder={shoulder_weight:.6f}, "
+                    f"scale_x={scale_x:.4f}, "
+                    f"torso_half_width={cur_w / 200.0:.4f}m"
+                )
+
             self._apply_smooth_scale(
                 z_center=z_m,
                 sigma=sigma,
@@ -228,6 +266,10 @@ class BodyDeformer:
                 scale_y=scale_y,
                 center_y_m=cs.torso_contour.center_y_cm / 100.0,
                 torso_half_w_m=cur_w / 200.0,
+                shift_arms=(reg_name != "neck"),
+            )
+            self._log_shoulder_breadth(
+                f"AFTER_REGION_{reg_name.upper()}"
             )
 
         self.obj.data.update()
@@ -240,6 +282,7 @@ class BodyDeformer:
         scale_y: float,
         center_y_m: float,
         torso_half_w_m: float,
+        shift_arms: bool = True,
     ) -> None:
         """Apply smooth X/Y scaling around (0, center_y_m, z_center)."""
         verts = self.obj.data.vertices
@@ -254,7 +297,7 @@ class BodyDeformer:
             if abs(v.co.x) <= torso_half_w_m + arm_margin:
                 v.co.x += (scale_x - 1.0) * w * v.co.x
                 v.co.y += (scale_y - 1.0) * w * (v.co.y - center_y_m)
-            else:
+            elif shift_arms:
                 # If vertex is on the arm, offset laterally to prevent intersection
                 sign = 1.0 if v.co.x > 0 else -1.0
                 lateral_shift = (scale_x - 1.0) * torso_half_w_m * w
